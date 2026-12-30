@@ -1,0 +1,60 @@
+name: Build DSH ARM64 standalone bundle
+
+on:
+  push:
+    branches: [ dsh-build ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dsh:
+    name: Build DSH 0.4.0-rc.1 ARM64 tar.gz
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Prepare staging
+        run: |
+          set -e
+          NODE_BIN="$(command -v node)"
+          NODE_DIR="$(cd "$(dirname "$NODE_BIN")/.." && pwd)"
+          echo "node: $NODE_BIN"
+          "$NODE_BIN" --version
+          mkdir -p stage/bin stage/dsh
+          cp -a "$NODE_DIR" stage/node
+          cd stage/dsh
+          npm init -y >/dev/null
+          npm install --no-fund --no-audit @deepseek-ai/dsh@0.4.0-rc.1
+          cat > ../bin/dsh <<'LAUNCH'
+          #!/usr/bin/env bash
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+          exec "$DIR/node/bin/node" "$DIR/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+          LAUNCH
+          chmod +x ../bin/dsh
+          cd ..
+          ./bin/dsh --version || ./bin/dsh --help | head -n 5
+
+      - name: Package
+        run: |
+          set -e
+          tar -C stage -czf dsh-0.4.0-rc.1-linux-arm64.tar.gz .
+          sha256sum dsh-0.4.0-rc.1-linux-arm64.tar.gz > SHA256SUMS-dsh-arm64.txt
+          cat SHA256SUMS-dsh-arm64.txt
+          tar -tzf dsh-0.4.0-rc.1-linux-arm64.tar.gz | head -n 20
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          TAG="dsh-arm64-build-${RUN_ID}"
+          gh release create "$TAG" dsh-0.4.0-rc.1-linux-arm64.tar.gz SHA256SUMS-dsh-arm64.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DSH 0.4.0-rc.1 ARM64 #${RUN_ID}" \
+            --notes "Standalone DeepSeek Harness (DSH) 0.4.0-rc.1 for linux-arm64 with bundled Node 24 runtime. Unpack and run bin/dsh."
