@@ -1,0 +1,75 @@
+name: Build DS Bot ARM64 Linux desktop package
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ARM64 AppImage and deb
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: repo/app
+    steps:
+      - name: Checkout DS-Bot
+        uses: actions/checkout@v4
+        with:
+          repository: Fei-Craft/DS-Bot
+          ref: v0.5.0-alpha.4
+          path: repo
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: repo/app/package-lock.json
+
+      - name: Point Linux targets at arm64
+        run: |
+          sed -i '/^linux:/,$ s/arch: \[x64\]/arch: [arm64]/g' electron-builder.yml
+          sed -n '/^linux:/,/^deb:/p' electron-builder.yml | grep -n 'arch' || true
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-fund --no-audit
+
+      - name: Seed Electron checksums
+        run: node scripts/seed-electron-checksums.mjs
+
+      - name: Build AppImage and deb
+        run: npm run dist
+
+      - name: Verify artifacts
+        run: |
+          ls -lh dist-pack/
+          echo "--- arch check ---"
+          dpkg-deb -f dist-pack/*linux-arm64.deb Architecture
+          file dist-pack/*linux-arm64.AppImage | head -n 2
+
+      - name: Make checksums
+        run: |
+          sha256sum dist-pack/DS-Bot-*-linux-arm64.* > dist-pack/SHA256SUMS-arm64.txt
+          cat dist-pack/SHA256SUMS-arm64.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          TAG="arm64-build-${RUN_ID}"
+          gh release create "$TAG" \
+            dist-pack/DS-Bot-*-linux-arm64.AppImage \
+            dist-pack/DS-Bot-*-linux-arm64.deb \
+            dist-pack/SHA256SUMS-arm64.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DS Bot ARM64 build #${RUN_ID}" \
+            --notes "ARM64 (aarch64) Linux desktop build of DS Bot 0.5.0-alpha.4 (AppImage + deb), including all default plugins. Built on ubuntu-24.04-arm."
