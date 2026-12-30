@@ -1,0 +1,99 @@
+name: Build DSH ARM64 AppImage
+
+on:
+  push:
+    branches: [ dsh-appimage ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build DSH 0.4.0-rc.1 ARM64 AppImage
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install AppImage tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin >/dev/null
+          wget -q -O appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
+          chmod +x appimagetool
+          ls -l appimagetool
+
+      - name: Prepare DSH
+        run: |
+          set -e
+          NODE_BIN="$(command -v node)"
+          NODE_DIR="$(cd "$(dirname "$NODE_BIN")/.." && pwd)"
+          echo "node: $NODE_BIN"
+          "$NODE_BIN" --version
+          mkdir -p AppDir/dsh
+          cp -a "$NODE_DIR" AppDir/node
+          cd AppDir/dsh
+          npm init -y >/dev/null
+          npm install --no-fund --no-audit @deepseek-ai/dsh@0.4.0-rc.1
+          cd ../..
+          cat > AppDir/AppRun <<'EOF'
+          #!/usr/bin/env bash
+          HERE="${APPDIR:-$(cd "$(dirname "$0")" && pwd)}"
+          if [ "$#" -eq 0 ]; then
+            exec "$HERE/node/bin/node" "$HERE/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" web
+          fi
+          exec "$HERE/node/bin/node" "$HERE/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          cat > AppDir/dsh.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=DeepSeek Harness
+          Comment=DeepSeek Harness (DSH) - web UI and CLI
+          Exec=AppRun
+          Icon=dsh
+          Terminal=false
+          Categories=Development;Utility;
+          EOF
+          cat > AppDir/dsh.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+            <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4F8CFF"/><stop offset="1" stop-color="#1B3FCC"/></linearGradient></defs>
+            <rect width="256" height="256" rx="48" fill="url(#g)"/>
+            <text x="128" y="158" font-family="Arial, sans-serif" font-size="76" font-weight="bold" text-anchor="middle" fill="#ffffff">DSH</text>
+          </svg>
+          EOF
+          rsvg-convert -w 256 -h 256 AppDir/dsh.svg -o AppDir/dsh.png
+          ls -l AppDir/
+
+      - name: Build AppImage
+        run: |
+          set -e
+          APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir DSH-0.4.0-rc.1-linux-arm64.AppImage
+          ls -lh DSH-0.4.0-rc.1-linux-arm64.AppImage
+          file DSH-0.4.0-rc.1-linux-arm64.AppImage || true
+
+      - name: Verify AppImage runs
+        run: |
+          set -e
+          APPIMAGE_EXTRACT_AND_RUN=1 ./DSH-0.4.0-rc.1-linux-arm64.AppImage --version || APPIMAGE_EXTRACT_AND_RUN=1 ./DSH-0.4.0-rc.1-linux-arm64.AppImage --help | head -n 8
+
+      - name: Checksums and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          set -e
+          sha256sum DSH-0.4.0-rc.1-linux-arm64.AppImage > SHA256SUMS-dsh-appimage-arm64.txt
+          cat SHA256SUMS-dsh-appimage-arm64.txt
+          TAG="dsh-appimage-arm64-build-${RUN_ID}"
+          gh release create "$TAG" DSH-0.4.0-rc.1-linux-arm64.AppImage SHA256SUMS-dsh-appimage-arm64.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DSH 0.4.0-rc.1 ARM64 AppImage #${RUN_ID}" \
+            --notes "Standalone DeepSeek Harness (DSH) 0.4.0-rc.1 as a linux-arm64 AppImage with bundled Node 24 runtime. Double-click or run dsh.AppImage --args for CLI; no args starts dsh web."
