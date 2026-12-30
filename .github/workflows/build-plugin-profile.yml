@@ -1,0 +1,77 @@
+name: Build ds-bot plugin web profile ARM64
+
+on:
+  push:
+    branches: [ plugin-profile ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  profile-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10
+
+      - name: Build DSH web profile with ds-bot plugin
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-home
+        run: |
+          set -euo pipefail
+          mkdir -p "$DSH_HOME"
+          npx -y @deepseek-ai/dsh@0.4.0-rc.1 plugin --profile web add ds-bot@0.5.0-alpha.4
+          test -f "$DSH_HOME/profiles/web/node_modules/ds-bot/package.json"
+          grep -q '"ds-bot"' "$DSH_HOME/profiles/web/package.json"
+          ls -a "$DSH_HOME/profiles/web"
+          du -sh "$DSH_HOME/profiles/web"
+
+      - name: Smoke boot (DSH web + ds-bot plugin)
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-home
+        run: |
+          set -euo pipefail
+          npx -y @deepseek-ai/dsh@0.4.0-rc.1 --profile web --no-open --port 38080 > boot.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 45); do
+            if grep -q '^dsh web: ' boot.log; then ok=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:38080/ || true)
+          echo "HTTP $code"
+          kill "$pid" 2>/dev/null || true
+          if [ "$ok" != "1" ]; then echo "SMOKE FAILED: dsh web did not start"; tail -n 80 boot.log; exit 1; fi
+          if [ "$code" != "401" ]; then echo "SMOKE FAILED: unexpected status $code"; tail -n 80 boot.log; exit 1; fi
+          echo "SMOKE OK"
+
+      - name: Package profile
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-home
+        run: |
+          set -euo pipefail
+          tar -C "$DSH_HOME/profiles" --exclude='web/.plugin-manager' -czf ds-bot-plugin-web-profile-arm64.tar.gz web
+          ls -lh ds-bot-plugin-web-profile-arm64.tar.gz
+          sha256sum ds-bot-plugin-web-profile-arm64.tar.gz > SHA256SUMS-plugin-profile.txt
+          cat SHA256SUMS-plugin-profile.txt
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          TAG="plugin-profile-arm64-build-${RUN_ID}"
+          gh release create "$TAG" ds-bot-plugin-web-profile-arm64.tar.gz SHA256SUMS-plugin-profile.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DS Bot plugin web profile ARM64 #${RUN_ID}" \
+            --notes "Prebuilt DSH 0.4.0-rc.1 web profile with ds-bot 0.5.0-alpha.4 installed (node_modules included) for linux-arm64. Extract to ~/.dsh/profiles/ then start DSH web."
