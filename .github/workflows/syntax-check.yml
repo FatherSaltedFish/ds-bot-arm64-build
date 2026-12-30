@@ -1,0 +1,41 @@
+name: bash syntax check offline scripts
+
+on:
+  push:
+    branches: [ syntax-check ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash -n on all four scripts
+        run: |
+          set -e
+          for f in install.sh install-dsh.sh check-install.sh install-plugin-profile.sh; do
+            bash -n "$f"
+            echo "SYNTAX OK $f"
+          done
+
+      - name: --help smoke
+        run: |
+          set -e
+          bash install.sh --help >/dev/null && echo "install.sh --help ok"
+          bash install-dsh.sh --help >/dev/null && echo "install-dsh.sh --help ok"
+          bash install-plugin-profile.sh --help >/dev/null && echo "install-plugin-profile.sh --help ok"
+
+      - name: Mark pass with a release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          set -e
+          gh release create "syntax-check-${RUN_ID}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "bash syntax check #${RUN_ID}" \
+            --notes "bash -n passed: install.sh, install-dsh.sh, check-install.sh, install-plugin-profile.sh. --help smoke passed for install, install-dsh, install-plugin-profile."
