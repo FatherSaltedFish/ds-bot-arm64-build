@@ -17,7 +17,7 @@ jobs:
       - name: bash -n on all four scripts
         run: |
           set -e
-          for f in install.sh install-dsh.sh check-install.sh install-plugin-profile.sh; do
+          for f in scripts/install.sh scripts/install-dsh.sh scripts/check-install.sh scripts/install-plugin-profile.sh; do
             bash -n "$f"
             echo "SYNTAX OK $f"
           done
@@ -25,9 +25,9 @@ jobs:
       - name: --help smoke
         run: |
           set -e
-          bash install.sh --help >/dev/null && echo "install.sh --help ok"
-          bash install-dsh.sh --help >/dev/null && echo "install-dsh.sh --help ok"
-          bash install-plugin-profile.sh --help >/dev/null && echo "install-plugin-profile.sh --help ok"
+          bash scripts/install.sh --help >/dev/null && echo "install.sh --help ok"
+          bash scripts/install-dsh.sh --help >/dev/null && echo "install-dsh.sh --help ok"
+          bash scripts/install-plugin-profile.sh --help >/dev/null && echo "install-plugin-profile.sh --help ok"
 
       - name: Mark pass with a release
         env:
